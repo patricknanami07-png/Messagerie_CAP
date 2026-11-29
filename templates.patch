@@ -1,3 +1,125 @@
+--- a/templates/base.html.twig
++++ b/templates/base.html.twig
+@@ -9,6 +9,15 @@
+     <meta name="theme-color" content="#5965e8">
+     <meta name="description" content="Plateforme de messagerie moderne, sécurisée et professionnelle.">
+ 
++    <!-- Application installable (Android) -->
++    <link rel="manifest" href="/manifest.webmanifest">
++    <link rel="apple-touch-icon" href="/icon-192.png">
++    <script>
++        if ('serviceWorker' in navigator) {
++            window.addEventListener('load', function () { navigator.serviceWorker.register('/sw.js'); });
++        }
++    </script>
++
+     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 128 128%22><rect width=%22128%22 height=%22128%22 rx=%2230%22 fill=%22%235965e8%22/><text x=%2264%22 y=%2285%22 font-size=%2270%22 text-anchor=%22middle%22 fill=%22white%22 font-weight=%22bold%22>M</text></svg>">
+ 
+     <!-- Thème chargé avant affichage -->
+@@ -29,7 +38,8 @@
+         })();
+     </script>
+ 
+-    <!-- Bootstrap -->
++    <!-- Bootstrap (CDN) : connexion ouverte en avance -->
++    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+     <link
+         href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css"
+         rel="stylesheet"
+@@ -41,14 +51,10 @@
+         rel="stylesheet"
+     >
+ 
+-    <!-- Google Fonts -->
+-    <link rel="preconnect" href="https://fonts.googleapis.com">
+-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+-
+-    <link
+-        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+-        rel="stylesheet"
+-    >
++    <!-- Polices hébergées sur ce site (plus aucune connexion vers Google Fonts) -->
++    <link rel="preload" href="/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
++    <link rel="preload" href="/fonts/inter-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
++    <link href="/fonts/fonts.css" rel="stylesheet">
+ 
+     <style>
+ 
+--- a/templates/security/login.html.twig
++++ b/templates/security/login.html.twig
+@@ -6,10 +6,7 @@
+ {% block stylesheets %}
+ {{ parent() }}
+ 
+-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
+-<link rel="preconnect" href="https://fonts.googleapis.com">
+-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+-<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
++{# Icônes Bootstrap et polices (DM Sans, Manrope) : déjà fournies par base.html.twig, hébergées sur ce site. #}
+ 
+ <style>
+ :root {
+@@ -712,6 +709,11 @@
+ 
+             </form>
+ 
++            <p style="text-align:center;margin:1.1rem 0 0;font-size:.95rem;">
++                Pas encore de compte ?
++                <a href="{{ path('app_register') }}" style="color:var(--primary);font-weight:700;text-decoration:none;">Créer un compte</a>
++            </p>
++
+             <div class="login-divider">
+                 ESPACE PERSONNEL
+             </div>
+--- a/templates/registration/register.html.twig
++++ b/templates/registration/register.html.twig
+@@ -1,19 +1,35 @@
+ {% extends 'base.html.twig' %}
+ 
+-{% block title %}Register{% endblock %}
++{% block title %}Créer un compte · Messagerie{% endblock %}
+ 
+ {% block body %}
+-    <h1>Register</h1>
++    <div class="container py-5" style="max-width: 480px;">
++        <h1 class="h3 mb-4">Créer un compte</h1>
+ 
+-    {{ form_errors(registrationForm) }}
++        {{ form_errors(registrationForm) }}
+ 
+-    {{ form_start(registrationForm) }}
+-        {{ form_row(registrationForm.email) }}
+-        {{ form_row(registrationForm.plainPassword, {
+-            label: 'Password'
+-        }) }}
+-        {{ form_row(registrationForm.agreeTerms) }}
++        {{ form_start(registrationForm) }}
++            {{ form_row(registrationForm.email, {
++                label: 'Adresse e-mail',
++                row_attr: {class: 'mb-3'},
++                attr: {class: 'form-control', autocomplete: 'email'}
++            }) }}
++            {{ form_row(registrationForm.plainPassword, {
++                label: 'Mot de passe (6 caractères minimum)',
++                row_attr: {class: 'mb-3'},
++                attr: {class: 'form-control', autocomplete: 'new-password'}
++            }) }}
++            {{ form_row(registrationForm.agreeTerms, {
++                label: "J'accepte les conditions d'utilisation",
++                row_attr: {class: 'mb-3'}
++            }) }}
+ 
+-        <button type="submit" class="btn">Register</button>
+-    {{ form_end(registrationForm) }}
++            <button type="submit" class="btn btn-primary w-100 mt-2">Créer mon compte</button>
++        {{ form_end(registrationForm) }}
++
++        <p class="text-center mt-4">
++            Déjà un compte ?
++            <a href="{{ path('app_login') }}">Se connecter</a>
++        </p>
++    </div>
+ {% endblock %}
 --- a/templates/messages/index.html.twig
 +++ b/templates/messages/index.html.twig
 @@ -251,21 +251,10 @@
@@ -82,6 +204,36 @@
                    <div class="bar {{ n == 0 ? 'zero' }}" title="{{ n }} message{{ n > 1 ? 's' : '' }}">
                      <b>{{ n }}</b>
                      <i style="height: {{ n == 0 ? 6 : min(100, 20 + n * 18) }}%"></i>
+@@ -552,8 +541,11 @@
+     lastCount = n;
+   }
+ 
++  let unreadInFlight = false;   // n'envoie jamais deux fois la même requête en même temps
++
+   async function checkUnread() {
+-    if (document.hidden) { return; }
++    if (document.hidden || unreadInFlight) { return; }
++    unreadInFlight = true;
+     try {
+       const res = await fetch('{{ path('app_unread_count') }}', {
+         headers: { 'Accept': 'application/json' },
+@@ -564,6 +556,7 @@
+       const data = await res.json();
+       renderCount(parseInt(data.count, 10) || 0);
+     } catch (e) { /* réseau indisponible : on réessaiera */ }
++    finally { unreadInFlight = false; }
+   }
+ 
+   setInterval(checkUnread, 10000);
+@@ -573,7 +566,7 @@
+   renderCount(lastCount);
+ });
+ </script>
+-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
++{# Bootstrap est déjà chargé une fois (en différé) par base.html.twig : pas de second chargement ici. #}
+ 
+ {# MODAL CONFIRMATION DECONNEXION #}
+ <div class="modal fade" id="logoutModal" tabindex="-1"
 --- a/templates/messages/received.html.twig
 +++ b/templates/messages/received.html.twig
 @@ -672,20 +672,10 @@
@@ -147,7 +299,19 @@
                              <div class="gl-pages">
 --- a/templates/messages/sent.html.twig
 +++ b/templates/messages/sent.html.twig
-@@ -646,10 +646,7 @@
+@@ -4,10 +4,7 @@
+ 
+ {% block stylesheets %}
+ {{ parent() }}
+-<link rel="preconnect" href="https://fonts.googleapis.com">
+-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Instrument+Sans:wght@400;500;600;700&display=swap">
+-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
++{# Icônes Bootstrap et polices (Bricolage Grotesque, Instrument Sans) : déjà fournies par base.html.twig, hébergées sur ce site. #}
+ 
+ <style>
+ :root {
+@@ -646,10 +643,7 @@
  {% endblock %}
  
  {% block body %}
@@ -159,7 +323,7 @@
  {% set unreadCount = totalSent - readCount %}
  {% set readRate = totalSent > 0 ? (readCount / totalSent * 100)|round : 0 %}
  
-@@ -807,6 +804,12 @@
+@@ -807,6 +801,12 @@
                      {% endfor %}
                  </div>
  

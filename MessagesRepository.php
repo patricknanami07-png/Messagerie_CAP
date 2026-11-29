@@ -35,6 +35,35 @@ class MessagesRepository extends ServiceEntityRepository
     }
 
     /**
+     * Tous les compteurs de l'utilisateur en UNE seule requête SQL
+     * (reçus, non lus, envoyés, envoyés déjà lus) au lieu de trois ou quatre.
+     *
+     * @return array{received:int, unread:int, sent:int, sent_read:int}
+     */
+    public function getCounts(Users $user): array
+    {
+        $sql = 'SELECT'
+            . ' COUNT(*) FILTER (WHERE recipient_id = :r1) AS received,'
+            . ' COUNT(*) FILTER (WHERE recipient_id = :r2 AND NOT is_read) AS unread,'
+            . ' COUNT(*) FILTER (WHERE sender_id = :s1) AS sent,'
+            . ' COUNT(*) FILTER (WHERE sender_id = :s2 AND is_read) AS sent_read'
+            . ' FROM messages WHERE recipient_id = :r3 OR sender_id = :s3';
+
+        $id = $user->getId();
+        $row = $this->getEntityManager()->getConnection()->fetchAssociative($sql, [
+            'r1' => $id, 'r2' => $id, 'r3' => $id,
+            's1' => $id, 's2' => $id, 's3' => $id,
+        ]);
+
+        return [
+            'received' => (int) ($row['received'] ?? 0),
+            'unread' => (int) ($row['unread'] ?? 0),
+            'sent' => (int) ($row['sent'] ?? 0),
+            'sent_read' => (int) ($row['sent_read'] ?? 0),
+        ];
+    }
+
+    /**
      * Une page de messages reçus, du plus récent au plus ancien.
      *
      * @return Messages[]

@@ -6,6 +6,7 @@ use App\Entity\Messages;
 use App\Entity\Users;
 use App\Form\MessagesType;
 use App\Repository\MessagesRepository;
+use App\Service\FileStore;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -48,9 +49,11 @@ final class MessagesController extends AbstractController
 
         $tab = 'sent' === $request->query->get('tab', 'received') ? 'sent' : 'received';
 
-        $receivedCount = $repo->countReceived($user);
-        $sentCount = $repo->countSent($user);
-        $unreadCount = $repo->countReceived($user, false);
+        // Tous les compteurs en UNE requête SQL (au lieu de trois).
+        $counts = $repo->getCounts($user);
+        $receivedCount = $counts['received'];
+        $sentCount = $counts['sent'];
+        $unreadCount = $counts['unread'];
 
         $listCount = 'sent' === $tab ? $sentCount : $receivedCount;
         $totalPages = max(1, (int) ceil($listCount / $perPage));
@@ -88,6 +91,7 @@ final class MessagesController extends AbstractController
         EntityManagerInterface $em,
         MessagesRepository $repo,
         SluggerInterface $slugger,
+        FileStore $fileStore,
         #[Autowire('%kernel.project_dir%/var/uploads')] string $uploadsDir,
     ): Response {
         $message = new Messages();
@@ -105,7 +109,10 @@ final class MessagesController extends AbstractController
                 $original = $attachment->getClientOriginalName();
                 $name = $slugger->slug(pathinfo($original, PATHINFO_FILENAME))
                     . '-' . uniqid() . '.' . ($attachment->guessExtension() ?: 'bin');
+                $mime = $attachment->getMimeType();
                 $attachment->move($uploadsDir, $name);
+                // Copie durable en base : le disque du serveur est éphémère
+                $fileStore->save($name, $uploadsDir . '/' . $name, $mime);
                 $message->setAttachmentFilename($name);
                 $message->setAttachmentOriginalName($original);
             }
@@ -114,7 +121,9 @@ final class MessagesController extends AbstractController
             $voice = $form->get('voice')->getData();
             if ($voice) {
                 $name = 'voice-' . uniqid() . '.' . ($voice->guessExtension() ?: 'webm');
+                $mime = $voice->getMimeType();
                 $voice->move($uploadsDir, $name);
+                $fileStore->save($name, $uploadsDir . '/' . $name, $mime);
                 $message->setVoiceFilename($name);
             }
 
@@ -150,8 +159,9 @@ final class MessagesController extends AbstractController
             default => null,
         };
 
-        $receivedCount = $repo->countReceived($user);
-        $unreadCount = $repo->countReceived($user, false);
+        $counts = $repo->getCounts($user);
+        $receivedCount = $counts['received'];
+        $unreadCount = $counts['unread'];
         $readCount = $receivedCount - $unreadCount;
 
         $listCount = match ($currentFilter) {
@@ -185,10 +195,12 @@ final class MessagesController extends AbstractController
         // on charge donc les 200 messages les plus récents (au lieu de tous).
         $sentLimit = 200;
 
+        $counts = $repo->getCounts($user);
+
         return $this->render('messages/sent.html.twig', [
             'sentMessages' => $repo->findSentPage($user, 1, $sentLimit),
-            'totalSent' => $repo->countSent($user),
-            'readCount' => $repo->countSent($user, true),
+            'totalSent' => $counts['sent'],
+            'readCount' => $counts['sent_read'],
             'sentLimit' => $sentLimit,
         ]);
     }
@@ -219,6 +231,7 @@ final class MessagesController extends AbstractController
         Request $request,
         Messages $message,
         string $type,
+        FileStore $fileStore,
         #[Autowire('%kernel.project_dir%/var/uploads')] string $uploadsDir,
     ): Response {
         $user = $this->getUser();
@@ -234,7 +247,8 @@ final class MessagesController extends AbstractController
 
         $path = $uploadsDir . '/' . $filename;
 
-        if (!is_file($path)) {
+        // Après un redémarrage du serveur le disque est vide : on recrée le fichier depuis la base.
+        if (!is_file($path) && !$fileStore->restore($filename, $path)) {
             throw $this->createNotFoundException();
         }
 
@@ -256,7 +270,9 @@ final class MessagesController extends AbstractController
         int $id,
         Request $request,
         MessagesRepository $messagesRepository,
-        EntityManagerInterface $em
+        EntityManagerInterface $em,
+        FileStore $fileStore,
+        #[Autowire('%kernel.project_dir%/var/uploads')] string $uploadsDir,
     ): Response {
         $user = $this->getUser();
 
@@ -281,8 +297,16 @@ final class MessagesController extends AbstractController
             throw $this->createAccessDeniedException('Jeton CSRF invalide.');
         }
 
+        $storedFiles = array_filter([$message->getAttachmentFilename(), $message->getVoiceFilename()]);
+
         $em->remove($message);
         $em->flush();
+
+        // Nettoyage : fichiers du disque et copies en base (évite d'accumuler des fichiers orphelins)
+        foreach ($storedFiles as $storedFile) {
+            $fileStore->delete($storedFile);
+            @unlink($uploadsDir . '/' . $storedFile);
+        }
 
         $this->addFlash('success', 'Message supprimé avec succès.');
 
