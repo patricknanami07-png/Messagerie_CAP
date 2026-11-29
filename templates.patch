@@ -1,5 +1,12 @@
 --- a/templates/base.html.twig
 +++ b/templates/base.html.twig
+@@ -1,5 +1,5 @@
+ <!DOCTYPE html>
+-<html lang="fr" data-mx="light">
++<html lang="fr" data-mx="light" data-turbo="false">
+ <head>
+     <meta charset="UTF-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1">
 @@ -9,6 +9,15 @@
      <meta name="theme-color" content="#5965e8">
      <meta name="description" content="Plateforme de messagerie moderne, sécurisée et professionnelle.">
